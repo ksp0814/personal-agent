@@ -8,7 +8,7 @@ import {
   FolderOpen, FolderPlus, GitBranch, Keyboard, Menu, MoreHorizontal, PanelLeft, Plus,
   RefreshCw, Search, SquareTerminal, TerminalSquare, X,
 } from 'lucide-react'
-import { buildFileTree, filterFiles, flattenFilePaths, type FileEntry, type Workspace } from './appState'
+import { buildFileTree, filterFiles, flattenFilePaths, selectWorkspaceSnapshot, type FileEntry, type LoadedWorkspaceSnapshot, type Workspace } from './appState'
 import { approveFile, getUsageSnapshot, getWorkspaceSnapshot, readDiff, readFile, resetUsage, rollbackFile, stopTerminal, type UsageSnapshot, type WorkspaceSnapshot } from './bridge'
 import { loadSessions, saveSessions, type AgentSession } from './sessionState'
 import './styles.css'
@@ -86,8 +86,7 @@ function App() {
   const [filePanelOpen, setFilePanelOpen] = useState(true)
   const [sidebarWidth, setSidebarWidth] = useState(248)
   const [filePanelWidth, setFilePanelWidth] = useState(292)
-  const [workspaceFiles, setWorkspaceFiles] = useState<FileEntry[]>([])
-  const [git, setGit] = useState<WorkspaceSnapshot['git']>({ available: false, branch: 'dev', entries: {} })
+  const [loadedSnapshot, setLoadedSnapshot] = useState<LoadedWorkspaceSnapshot | null>(null)
   const [usage, setUsage] = useState<{ percent: number | null; resetsAt?: number; credits: number; creditId: string }>({ percent: null, credits: 0, creditId: '' })
   const [usageOpen, setUsageOpen] = useState(false)
   const [usageResetting, setUsageResetting] = useState(false)
@@ -157,17 +156,20 @@ function App() {
       return { ...current, [workspace.path]: boundedFiles }
     })
   }, [workspace?.path])
+  const snapshot = selectWorkspaceSnapshot(workspace?.path, loadedSnapshot)
+  const git = snapshot?.git
+  const workspaceFiles = useMemo(() => snapshot ? buildFileTree(snapshot.files, snapshot.directories) : [], [snapshot])
   const deferredQuery = useDeferredValue(query)
   const files = useMemo(() => filterFiles(workspaceFiles, deferredQuery), [workspaceFiles, deferredQuery])
   const tabs = useMemo<Tab[]>(() => [
     ...sessions.map((session) => ({ id: session.id, label: session.name, kind: 'session' as const })),
     ...Object.values(openFiles).map((file) => ({ id: `file:${file.path}`, label: file.path.split(/[\\/]/).pop() ?? file.path, kind: 'file' as const })),
   ], [openFiles, sessions])
-  const changedEntries = useMemo(() => Object.entries(git.entries), [git.entries])
+  const gitEntries = git?.entries
+  const changedEntries = useMemo(() => gitEntries ? Object.entries(gitEntries) : [], [gitEntries])
 
-  const applyWorkspaceSnapshot = (snapshot: WorkspaceSnapshot) => {
-    setWorkspaceFiles(buildFileTree(snapshot.files, snapshot.directories))
-    setGit(snapshot.git)
+  const applyWorkspaceSnapshot = (workspacePath: string, snapshot: WorkspaceSnapshot) => {
+    if (currentWorkspacePath.current === workspacePath) setLoadedSnapshot({ workspacePath, snapshot })
   }
 
   const refreshWorkspace = async (force = false) => {
@@ -177,7 +179,7 @@ function App() {
     try {
       const cached = workspaceSnapshotCache.current[workspacePath]
       if (cached) {
-        applyWorkspaceSnapshot(cached.snapshot)
+        applyWorkspaceSnapshot(workspacePath, cached.snapshot)
         if (!force && Date.now() - cached.refreshedAt < 5_000) return
       }
       const snapshot = await getWorkspaceSnapshot(workspacePath)
@@ -187,7 +189,7 @@ function App() {
         delete workspaceSnapshotCache.current[cachedPaths[0]]
       }
       if (currentWorkspacePath.current === workspacePath) {
-        applyWorkspaceSnapshot(snapshot)
+        applyWorkspaceSnapshot(workspacePath, snapshot)
         showNotice(snapshot.rollbackWarning ?? '파일 목록과 Git 상태를 새로고침했습니다.')
       }
     } catch (error) {
@@ -322,8 +324,7 @@ function App() {
   useEffect(() => { if (workspace && activeSessionId) window.localStorage.setItem(`personal-agent:active-session:${workspace.path}`, activeSessionId) }, [workspace?.path, activeSessionId])
   useEffect(() => {
     if (!workspace) {
-      setWorkspaceFiles([])
-      setGit({ available: false, branch: '', entries: {} })
+      setLoadedSnapshot(null)
       setUsage({ percent: null, credits: 0, creditId: '' })
       return
     }
@@ -525,8 +526,6 @@ function App() {
     setWorkspace(null)
     setSessions([])
     setActiveSessionId('')
-    setWorkspaceFiles([])
-    setGit({ available: false, branch: '', entries: {} })
     setUsage({ percent: null, credits: 0, creditId: '' })
     setUsageOpen(false)
   }
@@ -559,7 +558,7 @@ function App() {
     <aside className={`file-panel ${filePanelOpen ? '' : 'is-collapsed'}`}>
       {!workspace ? <div className="file-panel-empty"><FolderPlus size={22} /><strong>프로젝트 파일</strong><span>작업 공간을 추가하면 파일이 표시됩니다.</span></div> : <>
       <div className="file-panel-header"><div><span className="eyebrow">WORKSPACE</span><h2>프로젝트 파일</h2></div><button className="icon-button" onClick={() => setFilePanelOpen(false)} aria-label="파일 패널 닫기"><PanelLeft size={16} /></button></div>
-      <div className="git-summary"><GitBranch size={14} /><span>{git.branch || workspace.branch || '브랜치 없음'}</span><span className="separator">·</span><span className="changed-count">{changedEntries.length} 변경</span></div>
+      {git && <div className="git-summary"><GitBranch size={14} /><span>{git.branch || workspace.branch || '브랜치 없음'}</span><span className="separator">·</span><span className="changed-count">{changedEntries.length} 변경</span></div>}
       <label className="search-field"><Search size={15} /><input ref={fileSearchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="파일 검색…" aria-label="파일 검색" /><kbd>⇧⌘F</kbd>{query && <button className="clear-search" onClick={() => setQuery('')} aria-label="파일 검색 지우기" title="검색 지우기"><X size={13} /></button>}</label>
       {files.length ? <FileTree entries={files} onOpen={openFile} /> : <div className="file-tree-empty"><Search size={18} /><span>일치하는 파일 없음</span><button onClick={() => setQuery('')}>검색 지우기</button></div>}
       {changedEntries.length > 0 && <div className="changed-files" aria-live="polite"><span className="eyebrow">CHANGED FILES</span>{changedEntries.slice(0, 5).map(([path, status]) => <div key={path} className="changed-file"><button className="changed-file-name" onClick={() => void openChangedFile(path)}><span>{status.trim() || 'M'}</span>{path}</button><button className="change-action approve" onClick={() => void approveChangedFile(path)} aria-label={`${path} 변경 승인`}>승인</button><button className="change-action rollback" onClick={() => void rollbackChangedFile(path)} aria-label={`${path} 변경 되돌리기`}>되돌리기</button></div>)}</div>}

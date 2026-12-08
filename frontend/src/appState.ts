@@ -1,8 +1,16 @@
+import type { WorkspaceSnapshot } from './bridge'
+
 export type Workspace = {
   id: string
   name: string
   path: string
   branch: string
+}
+
+export type LoadedWorkspaceSnapshot = { workspacePath: string; snapshot: WorkspaceSnapshot }
+
+export function selectWorkspaceSnapshot(workspacePath: string | undefined, loaded: LoadedWorkspaceSnapshot | null) {
+  return loaded && loaded.workspacePath === workspacePath ? loaded.snapshot : undefined
 }
 
 export type FileEntry = {

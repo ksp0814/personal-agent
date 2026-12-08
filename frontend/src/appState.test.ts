@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { buildFileTree, demoFiles, filterFiles, flattenFilePaths } from './appState'
+import { buildFileTree, demoFiles, filterFiles, flattenFilePaths, selectWorkspaceSnapshot } from './appState'
+
+describe('selectWorkspaceSnapshot', () => {
+  const loaded = {
+    workspacePath: 'C:/workspace-a',
+    snapshot: { files: ['old.txt'], directories: [], git: { available: true, branch: 'dev', entries: { 'old.txt': ' M' } } },
+  }
+
+  it('hides files and Git changes while the active workspace has no snapshot', () => {
+    expect(selectWorkspaceSnapshot('C:/workspace-b', loaded)).toBeUndefined()
+    expect(selectWorkspaceSnapshot('C:/workspace-b', null)).toBeUndefined()
+    expect(selectWorkspaceSnapshot(undefined, loaded)).toBeUndefined()
+  })
+
+  it('returns the snapshot once it belongs to the active workspace', () => {
+    expect(selectWorkspaceSnapshot('C:/workspace-a', loaded)).toBe(loaded.snapshot)
+  })
+})
 
 describe('filterFiles', () => {
   it('returns the complete tree for an empty query', () => {
